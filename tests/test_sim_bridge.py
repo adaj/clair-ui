@@ -1,10 +1,10 @@
-"""SimBridge: collabsim (backend mock, sem custo) <-> ClairClient falso (sem servidor)."""
+"""SimBridge: educhatsim (backend mock, sem custo) <-> ClairClient falso (sem servidor)."""
 from __future__ import annotations
 
 import time
 
 import pytest
-from collabsim import Simulator
+from educhatsim import Simulator
 
 import sim_bridge
 from clair_client import ClairError
@@ -237,7 +237,7 @@ def test_registry_replaces_and_closes(sim):
 
 
 def test_realtime_session_forwards(sim):
-    """Pacing real (thread do collabsim), velocidade maxima da UI (4x)."""
+    """Pacing real (thread do educhatsim), velocidade maxima da UI (4x)."""
     fc = FakeClair()
     b = make(sim, fc, pacing="realtime", speed=4.0)
     try:
@@ -250,8 +250,10 @@ def test_realtime_session_forwards(sim):
         b.pause()
         assert b.status == "paused"
         b.resume()
-        b.set_speed(10)  # limitado a 4x
-        assert b.settings.speed == 4.0
+        b.set_speed(10)  # limitado a 4x na UI (= 16 no educhatsim)
+        assert b.settings.speed == 4.0 and b.info()["sim_speed"] == 16.0
+        b.set_speed(0.5)
+        assert b.settings.speed == 0.5 and b.info()["sim_speed"] == 2.0
     finally:
         b.close()
 
@@ -266,6 +268,38 @@ def test_settings_normalized():
     assert sim_bridge.sim_language("auto", "pt") == "pt-BR"
     assert sim_bridge.sim_language("auto", "de") == "en"
     assert sim_bridge.sim_language("en", "pt") == "en"
+
+
+def test_speed_mapping_ui_to_educhatsim(monkeypatch):
+    """UI 1x = ritmo natural = educhatsim 4.0; 0,5x -> 2.0; 4x -> 16.0 (dentro do MAX_SPEED 20 do educhatsim)."""
+    from educhatsim.types import MAX_SPEED
+    assert sim_bridge.SIM_BASE_SPEED == 4.0 and sim_bridge.SIM_MAX_SPEED == MAX_SPEED
+    assert sim_bridge.DEFAULT_SPEED == 1.0
+    assert sim_bridge.sim_speed(1) == 4.0
+    assert sim_bridge.sim_speed(0.5) == 2.0
+    assert sim_bridge.sim_speed(4) == 16.0
+    assert sim_bridge.sim_speed(1.25) == 5.0
+    assert sim_bridge.sim_speed(99) == 16.0 and sim_bridge.sim_speed(0.01) == 2.0 and sim_bridge.sim_speed("x") == 4.0
+    assert sim_bridge.sim_speed(4, base=10.0) == MAX_SPEED  # nunca passa do limite do educhatsim
+    assert sim_bridge.fmt_speed(0.5, "pt") == "0,5" and sim_bridge.fmt_speed(0.5, "en") == "0.5"
+    assert sim_bridge.fmt_speed(1, "pt") == "1"
+    monkeypatch.setenv("EDUCHATSIM_BASE_SPEED", "3")
+    assert sim_bridge._base_speed() == 3.0
+    for bad in ("0", "-1", "abc", "50"):
+        monkeypatch.setenv("EDUCHATSIM_BASE_SPEED", bad)
+        assert sim_bridge._base_speed() == 4.0
+
+
+def test_session_receives_mapped_speed(sim):
+    b = make(sim, FakeClair(), speed=1.0)
+    try:
+        assert b.session.summary()["pacing"]["speed"] == 4.0
+        assert "1×" in sim_bridge.status_text(b.info(), "pt")  # a linha de status mostra o valor da UI
+        b.set_speed(0.5)
+        assert b.session.summary()["pacing"]["speed"] == 2.0
+        assert "0,5×" in sim_bridge.status_text(b.info(), "pt")
+    finally:
+        b.close()
 
 
 def test_dedupe_helpers_in_place():
@@ -286,11 +320,11 @@ def test_missing_key_means_llm_unavailable(monkeypatch):
     with pytest.raises(sim_bridge.SimUnavailable) as e:
         sim_bridge.get_simulator("llm")
     assert e.value.key == "sim.err.no_key"
-    assert "COLLABSIM_ANTHROPIC_API_KEY" in e.value.text("pt")
+    assert "EDUCHATSIM_ANTHROPIC_API_KEY" in e.value.text("pt")
     # o fallback ANTHROPIC_API_KEY tambem vale (sem rede: so le o ambiente)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-not-real")
     assert sim_bridge.api_key() == "sk-ant-test-not-real"
-    monkeypatch.setenv("COLLABSIM_ANTHROPIC_API_KEY", "sk-ant-test-2")
+    monkeypatch.setenv("EDUCHATSIM_ANTHROPIC_API_KEY", "sk-ant-test-2")
     assert sim_bridge.api_key() == "sk-ant-test-2"
 
 
@@ -353,7 +387,7 @@ def test_build_app_has_simulation_tab():
     backend = next(b for b in demo.blocks.values() if getattr(b, "elem_id", None) == "cl-sim-backend")
     assert backend.value == "mock"  # sem chave no ambiente
     speed = next(b for b in demo.blocks.values() if getattr(b, "elem_id", None) == "cl-sim-speed")
-    assert speed.value == 3.0 and speed.minimum == 1 and speed.maximum == 4
+    assert speed.value == 1.0 and speed.minimum == 0.5 and speed.maximum == 4  # 1x = ritmo natural
     seed = next(b for b in demo.blocks.values() if getattr(b, "elem_id", None) == "cl-sim-seed")
     assert seed.value == ""  # vazio = semente sorteada (nunca 0 fixo)
 

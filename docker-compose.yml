@@ -4,7 +4,7 @@ services:
     image: ghcr.io/adaj/clair:v0.4.6
     platform: linux/amd64
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       - mongo-db
     restart: always
@@ -20,7 +20,8 @@ services:
     environment:
       - CLAIR_URL=http://clair:8000
       - CLAIR_TOKEN=${CLAIR_TOKEN:-}
-      - COLLABSIM_ANTHROPIC_API_KEY=${COLLABSIM_ANTHROPIC_API_KEY:-}
+      - EDUCHATSIM_ANTHROPIC_API_KEY=${EDUCHATSIM_ANTHROPIC_API_KEY:-}
+      - EDUCHATSIM_BASE_SPEED=${EDUCHATSIM_BASE_SPEED:-4}
     depends_on:
       - clair
     restart: unless-stopped

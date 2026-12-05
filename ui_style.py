@@ -166,18 +166,48 @@ JS = """
     const c = e.target.closest ? e.target.closest('[data-cl-close]') : null;
     if (c) { const t = c.closest('.cl-err'); if (t) t.remove(); }
   });
-  // altura do chat = viewport visivel (visualViewport acompanha o teclado virtual) - topo do chat - rodape
+  // ---- menu da Clair (a marca no cabecalho): abre/fecha so no navegador; os itens sao componentes Gradio em #cl-menu
+  const root = document.documentElement;
+  const menuBtn = () => document.querySelector('button[data-cl-menu]');
+  const menuOpen = () => root.dataset.clMenuOpen === 'open';
+  const setMenu = (open, focusBack) => {
+    const b = menuBtn();
+    if (open) {
+      if (b) {
+        const r = b.getBoundingClientRect();
+        root.style.setProperty('--cl-menu-top', Math.round(r.bottom + 6) + 'px');
+        root.style.setProperty('--cl-menu-left', Math.max(8, Math.round(r.left)) + 'px');
+      }
+      root.dataset.clMenuOpen = 'open';
+      setTimeout(() => { const f = document.querySelector('#cl-menu button, #cl-menu input'); if (f) f.focus(); }, 30);
+    } else {
+      delete root.dataset.clMenuOpen;
+      if (focusBack && b) b.focus();
+    }
+    if (b) b.setAttribute('aria-expanded', open ? 'true' : 'false');
+  };
+  document.addEventListener('click', (e) => {
+    const t = e.target;
+    if (!t || !t.closest) return;
+    if (t.closest('button[data-cl-menu]')) { setMenu(!menuOpen(), false); return; }
+    if (t.closest('#cl-menu-cfg')) { setTimeout(() => setMenu(false, false), 0); return; }
+    if (menuOpen() && !t.closest('#cl-menu')) setMenu(false, false);
+  });
+  // altura do corpo (as duas colunas) = viewport visivel (visualViewport acompanha o teclado virtual) - topo - rodape
   const fit = () => {
-    const c = document.getElementById('cl-chat');
+    const c = document.getElementById('cl-body');
     if (!c || !c.offsetParent) return;
-    c.style.removeProperty('--cl-chat-h');
     const top = c.getBoundingClientRect().top + window.scrollY;
     const f = document.querySelector('footer');
-    // o rodape do Gradio fica fora do escopo do CSS customizado: esconde por JS quando o viewport e baixo
-    if (f) f.style.display = (window.visualViewport ? window.visualViewport.height : window.innerHeight) <= 560 ? 'none' : '';
-    const foot = (f && f.offsetParent ? f.getBoundingClientRect().height + 32 : 16);
     const vh = (window.visualViewport ? window.visualViewport.height : window.innerHeight);
-    document.documentElement.style.setProperty('--cl-chat-h', Math.max(200, Math.floor(vh - top - foot)) + 'px');
+    // o rodape do Gradio fica fora do escopo do CSS customizado: esconde por JS quando o viewport e baixo ou estreito (celular)
+    if (f) f.style.display = (vh <= 560 || window.innerWidth < 768) ? 'none' : '';
+    const foot = (f && f.offsetParent ? f.getBoundingClientRect().height + 8 : 0);
+    let h = Math.max(260, Math.floor(vh - top - foot));
+    root.style.setProperty('--cl-body-h', h + 'px');
+    // o que sobrar abaixo (margens do Gradio) faria a pagina rolar: desconta para o chat caber exatamente no viewport
+    const over = document.documentElement.scrollHeight - Math.ceil(vh);
+    if (over > 0 && h - over >= 260) root.style.setProperty('--cl-body-h', (h - over) + 'px');
   };
   // .gradio-container vem com overflow:hidden, o que cria um 'scroll container' e quebra o position:sticky da barra Salvar
   // (fora do escopo do CSS customizado: ajusta por JS; 'clip' corta o excesso sem criar scroll container)
@@ -192,7 +222,24 @@ JS = """
   document.addEventListener('focusin', (e) => {
     if (e.target && e.target.closest && e.target.closest('#cl-composer')) setTimeout(() => { fit(); window.scrollTo(0, 0); }, 300);
   });
+  // ao trocar o que a coluna esquerda mostra (vazia / Configuracao / Analytics), volta ao topo dela
+  const watchLeft = () => {
+    const l = document.getElementById('cl-left');
+    if (!l) { setTimeout(watchLeft, 200); return; }
+    let last = l.className;
+    new MutationObserver(() => { if (l.className !== last) { last = l.className; l.scrollTop = 0; } })
+      .observe(l, {attributes: true, attributeFilter: ['class']});
+  };
+  watchLeft();
+  // a altura do cabecalho muda com o aviso de token, o idioma etc.: recalcula quando o DOM muda de tamanho
+  if (window.ResizeObserver) {
+    const ro = new ResizeObserver(fitSoon);
+    const watch = () => { const h = document.getElementById('cl-head'); if (h) ro.observe(h); else setTimeout(watch, 200); };
+    watch();
+  }
   setTimeout(fit, 400);
+  // Esc fecha o menu e devolve o foco a marca (fase de captura: componentes do Gradio podem parar a propagacao)
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && menuOpen()) setMenu(false, true); }, true);
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       closeAll(null);
@@ -299,15 +346,34 @@ html[lang^="zh"] body,html[lang^="zh"] button,html[lang^="zh"] input,html[lang^=
 #cl-dyn{display:none!important}
 #cl-brand{margin:0!important;min-height:0!important;height:auto!important}
 #cl-brand .html-container,#cl-brand .prose{padding:0!important;min-height:0!important}
-#cl-brand .cl-brandrow{display:flex;align-items:center;gap:var(--cl-s2);padding:8px var(--cl-s4) 0;line-height:1.2;font-weight:650;color:var(--cl-text)}
+#cl-brand .cl-brandrow{display:flex;align-items:center;padding:6px var(--cl-s3) 2px;line-height:1.2}
 #cl-brand .cl-brandrow small{font-weight:400;color:var(--cl-muted);margin-left:2px}
+/* a marca e o botao do menu */
+.cl-menubtn{display:inline-flex;align-items:center;gap:var(--cl-s2);min-height:44px;padding:4px 10px 4px 6px;border:1px solid transparent;border-radius:999px;
+  background:none;color:var(--cl-text);font:inherit;font-weight:650;cursor:pointer;max-width:100%}
+.cl-menubtn:hover{background:var(--cl-surface-2);border-color:var(--cl-border)}
+.cl-menubtn[aria-expanded=true]{background:var(--cl-surface-2);border-color:var(--cl-border-strong)}
+.cl-menubtn .cl-brandtxt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.cl-menubtn .cl-caret{flex:none;color:var(--cl-text-2);transition:transform .15s}
+.cl-menubtn[aria-expanded=true] .cl-caret{transform:rotate(180deg)}
+/* menu (popover abaixo da marca); aberto por html[data-cl-menu-open=open] (ui_style.JS; nome diferente do data-cl-menu do botao) */
+/* :where() no "fechado": o Gradio duplica cada regra com prefixo (.gradio-container... .contain), que venceria a regra do "aberto" */
+:where(#cl-menu){display:none!important}
+#cl-menu{position:fixed!important;top:var(--cl-menu-top,56px);left:var(--cl-menu-left,12px);z-index:3000;
+  width:auto!important;min-width:220px!important;max-width:calc(100vw - 24px);flex-direction:column;gap:2px!important;padding:6px!important;
+  background:var(--cl-bg)!important;border:1px solid var(--cl-border-strong)!important;border-radius:var(--cl-r-md)!important;box-shadow:var(--cl-shadow)!important}
+html[data-cl-menu-open=open] #cl-menu{display:flex!important}
+#cl-menu>.block,#cl-menu .form{background:none!important;border:0!important;box-shadow:none!important;padding:0!important;min-width:0!important}
+#cl-menu button{justify-content:flex-start!important;text-align:left;min-height:44px;background:none!important;border:0!important;box-shadow:none!important;
+  font-weight:550!important;font-size:.95rem!important;color:var(--cl-text)!important;padding:0 12px!important;border-radius:var(--cl-r-sm)!important;width:100%}
+#cl-menu button:hover,#cl-menu label:hover{background:var(--cl-surface-2)!important}
+#cl-menu label{min-height:44px;display:flex!important;align-items:center;gap:10px;padding:0 12px!important;border-radius:var(--cl-r-sm);cursor:pointer;
+  font-weight:550;font-size:.95rem;color:var(--cl-text);background:none!important;border:0!important;box-shadow:none!important}
+#cl-menu label span{font-weight:550;color:var(--cl-text)}
 .cl-clairimg,.cl-avimg{display:block;flex:none;border-radius:50%;background-size:cover;background-position:center;background-color:var(--cl-surface-2);box-shadow:0 0 0 1px var(--cl-border)}
 .cl-clairimg{background-image:var(--cl-clair-img);background-color:var(--cl-clair-bg)}
 @@AVCLASSES@@
 .cl-brand-av{width:30px;height:30px}
-#cl-main>.tab-wrapper [role=tablist]{padding:0 var(--cl-s2)}
-#cl-main>.tab-wrapper [role=tab]{font-weight:550;color:var(--cl-text-2);min-height:44px;padding:0 var(--cl-s3)}
-#cl-main>.tab-wrapper [role=tab][aria-selected=true]{color:var(--cl-text);border-bottom-color:var(--cl-accent)!important}
 .cl-col{width:100%;max-width:var(--cl-col);margin:0 auto;padding:0 var(--cl-s4)!important;box-sizing:border-box}
 .cl-banner{background:var(--cl-danger-bg)!important;border:1px solid var(--cl-danger-border)!important;color:var(--cl-danger-text);
   border-radius:var(--cl-r-sm);padding:8px 12px!important;font-size:.88rem;margin:var(--cl-s2) var(--cl-s4)!important;width:auto!important}
@@ -433,7 +499,7 @@ html[lang^="zh"] body,html[lang^="zh"] button,html[lang^="zh"] input,html[lang^=
 #cl-subanalytics .json-holder,#cl-subanalytics .block pre{max-width:100%;overflow-x:auto}
 
 /* ===== Chat ===== */
-#cl-chat{display:flex!important;flex-direction:column;height:var(--cl-chat-h,calc(100dvh - var(--cl-chrome)));min-height:200px;gap:0!important;padding:0!important}
+#cl-chat{display:flex!important;flex-direction:column;flex:1 1 auto!important;height:100%;min-height:0;gap:0!important;padding:0!important}
 #cl-chat-head{flex:none!important;align-items:center!important;flex-wrap:nowrap!important;gap:var(--cl-s2)!important;border-bottom:1px solid var(--cl-border);
   padding:0 var(--cl-s4)!important;min-height:48px;max-width:var(--cl-col);width:100%;margin:0 auto;box-sizing:border-box}
 #cl-chat-head>.block{border:0!important;padding:0!important;background:none!important;min-width:0!important}
@@ -541,8 +607,7 @@ html[lang^="zh"] body,html[lang^="zh"] button,html[lang^="zh"] input,html[lang^=
 #cl-subanalytics .overflow-dropdown button{min-height:44px;font-size:1rem;white-space:nowrap;text-align:left;padding:0 16px}
 /* viewport baixo (teclado virtual / paisagem): libera espaco para o chat */
 @media (max-height:560px){
-  #cl-brand .cl-brandrow{display:none}
-  #cl-main>.tab-wrapper [role=tab]{min-height:40px}
+  #cl-brand .cl-brandrow{padding-top:2px}
   #cl-chat-head{min-height:36px}
   #cl-composer{padding-top:var(--cl-s2)!important}
   .cl-empty .cl-clairimg{width:48px;height:48px}
@@ -584,7 +649,6 @@ html[lang^="zh"] body,html[lang^="zh"] button,html[lang^="zh"] input,html[lang^=
   .cl-bubble{max-width:calc(100% - 44px)}
   .cl-clairmark span{display:none}
   .cl-pullrow{flex-wrap:wrap!important}
-  #cl-main>.tab-wrapper [role=tab]{padding:0 10px}
 }
 @media (max-width:420px){
   .cl-col,.cl-hist{padding-left:14px!important;padding-right:14px!important}
@@ -669,7 +733,7 @@ footer a,footer button{min-height:44px;display:inline-flex;align-items:center;pa
 #cl-lang .wrap-inner{padding:0 6px!important;height:42px!important;min-height:42px!important}
 /* acordeoes alinhados aos campos */
 #cl-guide-acc,.cl-half .accordion,.cl-card .accordion{margin-inline:0!important;width:100%!important;max-width:100%!important;box-sizing:border-box}
-/* simulacao (collabsim): indicador de digitacao, barra de observacao no lugar do composer, cartao da sub-aba */
+/* simulacao (educhatsim): indicador de digitacao, barra de observacao no lugar do composer, cartao da sub-aba */
 .cl-typing{display:flex;align-items:center;gap:4px;color:var(--cl-muted);font-size:.85rem;padding:2px 0 2px 44px}
 #cl-composer>#cl-simbar{flex:1 1 100%!important;align-items:center!important;flex-wrap:wrap!important;gap:var(--cl-s2)!important}
 #cl-simbar>.block:first-child,#cl-simbar>.html-container:first-child{flex:1 1 220px!important;min-width:0!important}
@@ -679,6 +743,68 @@ footer a,footer button{min-height:44px;display:inline-flex;align-items:center;pa
 .cl-simstatus .hint{color:var(--cl-text-2)}
 .cl-simstatus .hint.warn{color:var(--cl-danger-text)}
 #cl-simcard .cl-btnrow,#cl-simbar{flex-wrap:wrap!important}
+
+/* ===== Layout em duas colunas: esquerda (vazia | Configuracao | Analytics) e direita (chat) ===== */
+#cl-body{display:grid!important;grid-template-columns:minmax(0,43fr) minmax(0,57fr);gap:0!important;flex-wrap:nowrap!important;
+  height:var(--cl-body-h,calc(100dvh - 64px));min-height:260px;border-top:1px solid var(--cl-border);margin:0!important;padding:0!important}
+#cl-body>.column{min-width:0!important;width:auto!important;flex:none!important}
+#cl-left{height:100%;min-height:0;overflow-y:auto!important;overflow-x:hidden!important;overscroll-behavior:contain;
+  border-right:1px solid var(--cl-border);background:var(--cl-bg);gap:0!important;padding:0!important;scrollbar-gutter:stable}
+#cl-right{height:100%;min-height:0;display:flex!important;flex-direction:column;overflow:hidden;gap:0!important;padding:0!important}
+#cl-left .cl-col{max-width:none;padding:0 var(--cl-s4) var(--cl-s4)!important}
+#cl-leftempty{height:100%;padding:0!important;border:0!important;background:none!important}
+#cl-leftempty .html-container,#cl-leftempty .prose{height:100%;padding:0!important}
+.cl-leftempty{height:100%;min-height:200px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--cl-s3);
+  color:var(--cl-muted);text-align:center;padding:var(--cl-s5);box-sizing:border-box}
+.cl-leftempty .cl-clairimg{width:48px;height:48px;opacity:.55;box-shadow:0 0 0 1px var(--cl-border)}
+.cl-leftempty p{margin:0;max-width:300px;font-size:.92rem;line-height:1.45}
+.cl-panel{gap:0!important;padding:0!important;min-width:0!important}
+#cl-left .cl-col{gap:var(--cl-s3)!important}
+/* cabecalho fixo do painel: acima dos rotulos do Gradio (z-index proprio, ex. 40), como a barra Salvar */
+.cl-panelhead{flex-wrap:nowrap!important;align-items:flex-start!important;gap:var(--cl-s2)!important;position:sticky;top:0;z-index:2100;isolation:isolate;
+  background:var(--cl-bg)!important;padding:0 0 var(--cl-s3)!important;margin:0!important;border-bottom:1px solid var(--cl-border)}
+.cl-panelhead>.block{flex:1 1 auto!important;min-width:0!important;border:0!important;background:none!important;padding:0!important}
+#cl-cfgintro,#cl-anintro{padding:var(--cl-s3) 0 0!important}
+#cl-cfgintro .cl-lede,#cl-anintro .cl-lede{font-size:.9rem;margin-bottom:0}
+.cl-panelhead button.cl-closebtn{flex:0 0 auto!important;width:auto!important;min-width:44px!important;min-height:40px;margin-top:var(--cl-s3);
+  background:var(--cl-bg)!important;border:1px solid var(--cl-border-strong)!important;box-shadow:none!important;color:var(--cl-text)!important;
+  font-weight:550!important;padding:0 14px!important;border-radius:999px!important}
+.cl-panelhead button.cl-closebtn::before{content:"\00d7";font-size:1.15rem;line-height:1;margin-right:6px}
+.cl-panelhead button.cl-closebtn:hover{background:var(--cl-surface-2)!important}
+/* blocos HTML vazios (aviso de modos, faixa de erro) nao ocupam espaco */
+#cl-notice:not(:has(.cl-note)),#cl-errwrap:not(:has(.cl-err)){display:none!important}
+#cl-notice .html-container,#cl-errwrap .html-container{padding:0!important}
+/* Configuracao numa coluna so (Configuracao da Clair primeiro, como no celular) */
+#cl-left .cl-twocol{grid-template-columns:minmax(0,1fr)}
+#cl-left .cl-twocol>.cl-half-opt,#cl-left .cl-twocol>.cl-half-cfg{grid-column:1;grid-row:auto}
+#cl-left .cl-people{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+/* Analytics: cartoes empilhados; tabelas/JSON com rolagem horizontal propria */
+.cl-ancard{gap:var(--cl-s3)!important;min-width:0}
+#cl-anpanel .table-wrap,#cl-anpanel .dataframe,#cl-anpanel [data-testid=dataframe]{max-width:100%;overflow-x:auto}
+#cl-anpanel .json-holder,#cl-anpanel .block pre{max-width:100%;overflow-x:auto}
+#cl-anpanel .v-grid{grid-template-columns:minmax(0,1fr)}
+#cl-anpanel .cl-plots{min-width:0}
+/* chat ocupa a coluna direita inteira */
+#cl-right #cl-chat-head,#cl-right #cl-composer{max-width:none}
+#cl-right .cl-hist{max-width:820px}
+/* viewport baixo (paisagem no celular, teclado virtual): cabecalho do painel compacto e nao fixo */
+@media (max-height:560px){
+  .cl-panelhead{position:static}
+  #cl-cfgintro .cl-lede,#cl-anintro .cl-lede{display:none}
+  #cl-left .cl-page-title{font-size:1.1rem}
+  #cl-cfgintro,#cl-anintro{padding-top:var(--cl-s2)!important}
+  .cl-panelhead button.cl-closebtn{margin-top:var(--cl-s2)}
+}
+/* celular / tablet estreito: chat em tela cheia; a coluna esquerda vira gaveta sobre o chat */
+@media (max-width:767px){
+  #cl-body{display:flex!important;flex-direction:column;border-top:0}
+  #cl-body>#cl-right{flex:1 1 auto!important;width:100%!important}
+  #cl-left.cl-left--empty{display:none!important}
+  #cl-left:not(.cl-left--empty){position:fixed!important;inset:0;z-index:2500;width:100%!important;height:100%;height:100dvh;border-right:0;
+    box-shadow:var(--cl-shadow);padding-bottom:env(safe-area-inset-bottom)!important}
+  #cl-left .cl-col{padding:0 14px 14px!important}
+  #cl-left .cl-people{grid-template-columns:minmax(0,1fr)}
+}
 """
 
 

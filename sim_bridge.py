@@ -1,4 +1,4 @@
-"""Ponte entre o simulador de alunos (collabsim) e a API do Clair, sem Gradio.
+"""Ponte entre o simulador de alunos (educhatsim) e a API do Clair, sem Gradio.
 
 Fluxo (um `SimBridge` por sessao do navegador):
 
@@ -9,8 +9,8 @@ Fluxo (um `SimBridge` por sessao do navegador):
 * As intervencoes da Clair (da resposta de /message e do /pull) aparecem no chat e sao repassadas ao
   simulador como fala do participante "Clair" (declarado ao criar a sessao), uma unica vez cada
   (deduplicacao pela mesma janela de chaves estaveis usada pela app).
-* Erros do Clair ou do collabsim nunca derrubam o `tick`: voltam em `TickResult.errors` / `.error`.
-* A chave da Anthropic vem do ambiente (COLLABSIM_ANTHROPIC_API_KEY, senao ANTHROPIC_API_KEY) e nunca
+* Erros do Clair ou do educhatsim nunca derrubam o `tick`: voltam em `TickResult.errors` / `.error`.
+* A chave da Anthropic vem do ambiente (EDUCHATSIM_ANTHROPIC_API_KEY, senao ANTHROPIC_API_KEY) e nunca
   e exibida nem registrada.
 
 As mensagens devolvidas tem o mesmo formato do historico da app (`app._msg_row`): dicts com
@@ -29,15 +29,44 @@ import i18n
 from clair_client import ClairError, extract_interventions
 
 N_AVATARS = 6
-MAX_STUDENTS = 6  # a UI tem 6 avatares; o collabsim aceita ate 10 (avatares repetidos com anel de outra cor)
+MAX_STUDENTS = 6  # a UI tem 6 avatares; o educhatsim aceita ate 10 (avatares repetidos com anel de outra cor)
 MIN_STUDENTS = 2
 DEDUPE_WINDOW_MS = 120_000
 CLAIR_NAME = "Clair"
 TICK_SECONDS = 1.0
-DEFAULT_SPEED = 3.0
-SPEED_MIN, SPEED_MAX = 1.0, 4.0
+# Velocidade: a UI mostra um multiplicador relativo ao "ritmo natural" do chat; o educhatsim recebe
+# speed = SIM_BASE_SPEED x valor da UI. Com a base 4.0: 1x (padrao) -> 4, 0,5x -> 2 (pausas reais do piloto), 4x -> 16.
+def _base_speed() -> float:
+    try:
+        v = float(os.environ.get("EDUCHATSIM_BASE_SPEED") or 4.0)
+    except ValueError:
+        return 4.0
+    return v if 0 < v <= 20.0 else 4.0
+
+
+SIM_MAX_SPEED = 20.0  # educhatsim.types.MAX_SPEED
+SIM_BASE_SPEED = _base_speed()  # educhatsim speed correspondente a 1x na UI (sobrescrevivel por EDUCHATSIM_BASE_SPEED)
+DEFAULT_SPEED = 1.0  # valores da UI (multiplicador do ritmo natural)
+SPEED_MIN, SPEED_MAX, SPEED_STEP = 0.5, 4.0, 0.25
+
+
+def clamp_speed(ui_speed: Any, default: float = DEFAULT_SPEED) -> float:
+    """Valor da UI limitado a [SPEED_MIN, SPEED_MAX] (invalido -> default)."""
+    try:
+        v = float(ui_speed)
+    except (TypeError, ValueError):
+        return default
+    if v != v:  # NaN
+        return default
+    return min(max(v, SPEED_MIN), SPEED_MAX)
+
+
+def sim_speed(ui_speed: Any, base: float | None = None) -> float:
+    """Multiplicador da UI -> speed do educhatsim (segundos simulados por segundo real), dentro de (0, SIM_MAX_SPEED]."""
+    b = SIM_BASE_SPEED if base is None else base
+    return round(min(b * clamp_speed(ui_speed), SIM_MAX_SPEED), 4)
 DEFAULT_PULL_SECONDS = 30
-KEY_ENV = ("COLLABSIM_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY")
+KEY_ENV = ("EDUCHATSIM_ANTHROPIC_API_KEY", "COLLABSIM_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY")
 BACKENDS = ("llm", "mock")
 PACES = ("pilot", "brisk")
 CONFLICTS = ("low", "normal", "high")
@@ -86,13 +115,13 @@ _SIMS: dict[str, Any] = {}
 
 def _max_sessions() -> int:
     try:
-        return max(1, int(os.environ.get("COLLABSIM_MAX_SESSIONS") or 4))
+        return max(1, int(os.environ.get("EDUCHATSIM_MAX_SESSIONS") or 4))
     except ValueError:
         return 4
 
 
 def get_simulator(backend: str = "llm"):
-    """Um `collabsim.Simulator` por processo e por backend, criado sob demanda (thread-safe)."""
+    """Um `educhatsim.Simulator` por processo e por backend, criado sob demanda (thread-safe)."""
     if backend not in BACKENDS:
         backend = "mock"
     with _SIM_LOCK:
@@ -100,8 +129,8 @@ def get_simulator(backend: str = "llm"):
         if sim is not None:
             return sim
         try:
-            from collabsim import Simulator
-            from collabsim.errors import BackendUnavailable
+            from educhatsim import Simulator
+            from educhatsim.errors import BackendUnavailable
         except ImportError:
             raise SimUnavailable("sim.err.not_installed") from None
         kw = {"max_sessions": _max_sessions(), "idle_ttl_s": 600.0}
@@ -132,7 +161,7 @@ def reset_simulators() -> None:
 
 
 def list_tasks(language: str = "pt-BR") -> list[tuple[str, str]]:
-    """(titulo, id) das tarefas da biblioteca do collabsim no idioma dado (lista vazia se indisponivel)."""
+    """(titulo, id) das tarefas da biblioteca do educhatsim no idioma dado (lista vazia se indisponivel)."""
     try:
         sim = get_simulator("mock")  # a lista de tarefas nao depende do backend (e o mock nao gasta nada)
         return [(t.get("title") or t["id"], t["id"]) for t in sim.list_tasks(language)]
@@ -172,7 +201,7 @@ class SimSettings:
     language: str = "pt-BR"
     conflict: str = "normal"
     pace: str = "pilot"
-    speed: float = DEFAULT_SPEED
+    speed: float = DEFAULT_SPEED  # multiplicador da UI (1x = ritmo natural); o educhatsim recebe sim_speed(speed)
     seed: int | None = None
     backend: str = "llm"
     pacing: str = "realtime"  # "manual" so em testes
@@ -195,7 +224,7 @@ class SimSettings:
             language=self.language if self.language in SIM_LANGS else "pt-BR",
             conflict=self.conflict if self.conflict in CONFLICTS else "normal",
             pace=self.pace if self.pace in PACES else "pilot",
-            speed=clamp(self.speed, SPEED_MIN, SPEED_MAX, DEFAULT_SPEED),
+            speed=clamp_speed(self.speed),
             seed=seed,
             backend=self.backend if self.backend in BACKENDS else "mock",
             pacing=self.pacing if self.pacing in ("realtime", "manual") else "realtime",
@@ -210,7 +239,7 @@ class TickResult:
     typing: list[str] = field(default_factory=list)  # nomes de quem esta digitando
     typing_changed: bool = False
     status: str = "idle"  # ready | running | paused | done | error | idle (sem sessao)
-    error: str | None = None  # erro do simulador (texto ja legivel, do collabsim)
+    error: str | None = None  # erro do simulador (texto ja legivel, do educhatsim)
     last_response: Any = None
     skipped: bool = False  # outro tick estava em andamento
 
@@ -267,12 +296,12 @@ class SimBridge:
         return self._simulator
 
     def start(self) -> "SimBridge":
-        """Cria e inicia a sessao do collabsim. Qualquer falha vira SimUnavailable (chave de i18n legivel)."""
+        """Cria e inicia a sessao do educhatsim. Qualquer falha vira SimUnavailable (chave de i18n legivel)."""
         try:
             return self._start()
         except SimUnavailable:
             raise
-        except ValueError as e:  # configuracao/tarefa invalida (mensagem do collabsim, sem segredos)
+        except ValueError as e:  # configuracao/tarefa invalida (mensagem do educhatsim, sem segredos)
             raise SimUnavailable("sim.err.config", err=str(e)[:200]) from None
         except Exception as e:
             if type(e).__name__ == "CapacityError":
@@ -285,7 +314,7 @@ class SimBridge:
         s = self.settings
         av = f"pessoa_{int(self.clair_avatar) + 1}.png" if isinstance(self.clair_avatar, int) else None
         kw = dict(n_students=s.n_students, language=s.language, conflict=s.conflict, pace=s.pace,
-                  speed=s.speed, pacing=s.pacing, participants=[{"name": CLAIR_NAME, "avatar": av}])
+                  speed=sim_speed(s.speed), pacing=s.pacing, participants=[{"name": CLAIR_NAME, "avatar": av}])
         if s.task:
             kw["task"] = s.task
         if s.seed is not None:
@@ -318,14 +347,16 @@ class SimBridge:
             self.session.resume()
 
     def set_speed(self, speed: Any) -> None:
+        """Muda a velocidade (valor da UI) durante a simulacao."""
         try:
-            v = min(max(float(speed), SPEED_MIN), SPEED_MAX)
+            float(speed)
         except (TypeError, ValueError):
             return
+        v = clamp_speed(speed)
         self.settings.speed = v
         if self.active:
             try:
-                self.session.set_speed(v)
+                self.session.set_speed(sim_speed(v))
             except Exception:
                 pass
 
@@ -470,6 +501,7 @@ class SimBridge:
         """Estado para a linha de status: status, minutos simulados, mensagens, custo."""
         d = {"status": self.status, "minutes": 0.0, "messages": self.n_student_msgs, "clair": self.n_clair_msgs,
              "usd": 0.0, "est_usd": 0.0, "backend": self.settings.backend, "speed": self.settings.speed,
+             "sim_speed": sim_speed(self.settings.speed),
              "send_errors": self.n_send_errors}
         if self.session is None:
             return d
@@ -496,7 +528,13 @@ def status_text(info: dict | None, lang: str = "pt") -> str:
             else i18n.t("sim.cost.llm", lang, usd=f"{info.get('usd', 0.0):.4f}"))
     return i18n.t("sim.status_line", lang, status=st, min=f"{info.get('minutes', 0.0):.1f}",
                   n=info.get("messages", 0), clair=info.get("clair", 0), cost=cost,
-                  speed=f"{info.get('speed', DEFAULT_SPEED):g}")
+                  speed=fmt_speed(info.get("speed", DEFAULT_SPEED), lang))
+
+
+def fmt_speed(v: Any, lang: str = "pt") -> str:
+    """1 -> '1', 0.5 -> '0,5' (pt/es/de/nl) ou '0.5' (en/zh)."""
+    s = f"{clamp_speed(v):g}"
+    return s.replace(".", ",") if lang in ("pt", "es", "de", "nl") else s
 
 
 def connection_text(result: dict | None, lang: str = "pt") -> tuple[bool, str]:

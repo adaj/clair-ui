@@ -195,10 +195,48 @@ def clairmark_html(busy: bool = False) -> str:
             '<span>Clair</span></div>')
 
 
+_CARET = ('<svg class="cl-caret" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" '
+          'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>')
+
+
 def brand_html(lang: str = "pt") -> str:
+    """Marca da Clair no cabecalho; e tambem o botao do menu (Configuracao / Analytics). O menu abre/fecha no navegador
+    (ui_style.JS: data-cl-menu), sem ida ao servidor."""
     return (f'<div class="cl-brandrow" data-htmllang="{i18n.HTML_LANG.get(lang, "pt-BR")}" '
-            f'data-title="{_esc(t("app.title", lang))}"><span class="cl-clairimg cl-brand-av" aria-hidden="true"></span>'
-            f'<span>Clair <small>{_esc(t("brand.sub", lang))}</small></span></div>')
+            f'data-title="{_esc(t("app.title", lang))}">'
+            f'<button type="button" class="cl-menubtn" data-cl-menu aria-expanded="false" aria-controls="cl-menu" '
+            f'title="{_esc(t("menu.aria", lang))}">'
+            f'<span class="cl-clairimg cl-brand-av" aria-hidden="true"></span>'
+            f'<span class="cl-brandtxt">Clair <small>{_esc(t("brand.sub", lang))}</small></span>{_CARET}'
+            f'<span class="cl-sr">{_esc(t("menu.aria", lang))}</span></button></div>')
+
+
+# Coluna esquerda: mostra UMA coisa por vez. Configuracao aberta tem prioridade; senao Analytics (se marcado); senao vazia.
+LEFT_VIEWS = ("empty", "cfg", "analytics")
+
+
+def left_view(cfg_open: Any, an_on: Any) -> str:
+    if cfg_open:
+        return "cfg"
+    return "analytics" if an_on else "empty"
+
+
+def left_classes(view: str) -> list[str]:
+    """Classes da coluna esquerda (no celular ela vira gaveta; 'cl-left--empty' = gaveta fechada)."""
+    return ["cl-left", f"cl-left--{view if view in LEFT_VIEWS else 'empty'}"]
+
+
+def left_empty_html(lang: str = "pt") -> str:
+    return (f'<div class="cl-leftempty"><span class="cl-clairimg" aria-hidden="true"></span>'
+            f'<p>{_esc(t("left.empty", lang))}</p></div>')
+
+
+def panel_head_html(title_key: str, lede_key: str | None, lang: str = "pt", rich: bool = False) -> str:
+    lede = ""
+    if lede_key:
+        txt = i18n.rich(t(lede_key, lang)) if rich else _esc(t(lede_key, lang))
+        lede = f'<p class="cl-lede">{txt}</p>'
+    return f'<h1 class="cl-page-title">{_esc(t(title_key, lang))}</h1>{lede}'
 
 
 def avatar_warn_html(clair_av: Any, person_avs: list, names: list, lang: str = "pt") -> str:
@@ -723,7 +761,7 @@ def build_app(client: ClairClient | None = None, modes_help_path: str | None = N
         return cfg_html(state), state
 
     def on_verify_chat(ls, active, mode, lang, kws, state):
-        """Ao entrar na aba Chat: se ha alteracoes nao salvas mantem o aviso (sem GET); senao confirma no servidor."""
+        """Ao fechar o painel de Configuracao (ou Testar): se ha alteracoes nao salvas mantem o aviso (sem GET); senao confirma no servidor."""
         state = state or new_session()
         cfg = state.get("cfg")
         if cfg and cfg.get("snap") is not None and cfg["snap"] != snapshot(ls, active, mode, lang, kws):
@@ -882,7 +920,7 @@ def build_app(client: ClairClient | None = None, modes_help_path: str | None = N
         shown = data if isinstance(data, (dict, list)) else {"value": data}  # gr.JSON nao aceita texto solto
         return status_html(t("an.loaded", lang)), gr.update(value=shown, visible=True), gr.update(visible=False), page
 
-    # ---- Simulacao (collabsim): a logica fica em sim_bridge.py; aqui so a ligacao com os componentes
+    # ---- Simulacao (educhatsim): a logica fica em sim_bridge.py; aqui so a ligacao com os componentes
     def sim_key_html(lang):
         if sim_bridge.has_api_key():
             return f'<p class="cl-note" role="status">{_esc(t("sim.key.ok", lang))}</p>'
@@ -919,7 +957,7 @@ def build_app(client: ClairClient | None = None, modes_help_path: str | None = N
         if not ls:
             sim_note(state, Msg("sim.err.no_ls"), warn=True)
             h = sim_status_html(state)
-            return (gr.update(), gr.update(), state, gr.update(), h, h, gr.update(), *(gr.update(),) * 3, gr.update(),
+            return (gr.update(), gr.update(), state, gr.update(), h, h, gr.update(), *(gr.update(),) * 3,
                     *keep, gr.update())
         sim_bridge.REGISTRY.close(state.get("sid"))  # a anterior sai antes (conta no max_sessions)
         g = (grp or "").strip() or new_group_id("")
@@ -933,7 +971,7 @@ def build_app(client: ClairClient | None = None, modes_help_path: str | None = N
             bridge.close()
             sim_note(state, e, warn=True)
             h = sim_status_html(state)
-            return (gr.update(), gr.update(), state, gr.update(), h, h, gr.update(), *(gr.update(),) * 3, gr.update(),
+            return (gr.update(), gr.update(), state, gr.update(), h, h, gr.update(), *(gr.update(),) * 3,
                     *keep, gr.update())
         state = _fresh_session(state)  # o chat passa a mostrar so a simulacao
         state["group"] = g
@@ -941,7 +979,7 @@ def build_app(client: ClairClient | None = None, modes_help_path: str | None = N
         sim_note(state, Msg("sim.started", ls=ls, group=g))
         h = sim_status_html(state)
         return (g, render_chat([], show_tech, lang=lang), state, err_html("", lang), h, h,
-                gr.Timer(value=sim_bridge.TICK_SECONDS, active=True), *composer(True), gr.Tabs(selected="chat"),
+                gr.Timer(value=sim_bridge.TICK_SECONDS, active=True), *composer(True),
                 [], None, chat_status_html(ls, g, pull_on, secs, state))
 
     def on_sim_tick(ls, grp, state, show_tech, pull_on, secs):
@@ -1068,6 +1106,11 @@ def build_app(client: ClairClient | None = None, modes_help_path: str | None = N
             return f"<h2>{html.escape(t(f'{key}.title', lang))} <small>{html.escape(small)}</small></h2>"
         tr(gr.HTML(html_for("pt"), elem_classes="cl-h2"), lambda c: html_for(c.lang))
 
+    def card_h2(key: str):
+        """Titulo simples de cartao (um rotulo do catalogo)."""
+        tr(gr.HTML(f"<h2>{html.escape(t(key, 'pt'))}</h2>", elem_classes="cl-h2"),
+           lambda c: f"<h2>{html.escape(t(key, c.lang))}</h2>")
+
     def intro_html(lang):
         return (f'<h1 class="cl-page-title">{html.escape(t("cfg.page_title", lang))}</h1>'
                 f'<p class="cl-lede">{i18n.rich(t("cfg.lede", lang))}</p>')
@@ -1129,11 +1172,40 @@ def build_app(client: ClairClient | None = None, modes_help_path: str | None = N
         state["plots"] = {"items": items, "key": plots_mpl.records_key(recs)}  # a troca de idioma redesenha so o cartao
         return plots_html(lang, recs, items, state.get("n_total"))
 
-    def on_plots_sub(sub, state=None):
-        """Selecao da aba Analytics: so renderiza se a sub-aba visivel e a de graficos."""
-        if sub not in (None, "plots"):
+    def on_plots_if_shown(cfg_open_v, an_on, state=None):
+        """Desenha os graficos quando os cartoes de Analytics passam a ser exibidos (e so entao)."""
+        if left_view(cfg_open_v, an_on) != "analytics":
             return gr.update()
         return on_plots(state)
+
+    # ---- coluna esquerda (menu da Clair). Saidas fixas: [cfg_open, left_col, cfg_panel, an_panel, left_empty]
+    def left_updates(cfg_open_v, an_on):
+        v = left_view(cfg_open_v, an_on)
+        return (bool(cfg_open_v), gr.update(elem_classes=left_classes(v)), gr.update(visible=v == "cfg"),
+                gr.update(visible=v == "analytics"), gr.update(visible=v == "empty"))
+
+    def on_open_cfg(an_on):
+        """Menu > Configuracao (ou 'alterar em Configuracao' no chat): abre o painel; Analytics fica oculto."""
+        return left_updates(True, an_on)
+
+    def on_close_cfg(an_on):
+        """Fechar a Configuracao: volta Analytics se estiver marcado; senao a coluna fica vazia."""
+        return left_updates(False, an_on)
+
+    def on_an_toggle(an_on, cfg_open_v):
+        """Menu > Analytics (caixa): marcar mostra os cartoes (e fecha a Configuracao, se aberta: foi um pedido explicito);
+        desmarcar com a Configuracao aberta nao muda nada na tela."""
+        return left_updates(False, True) if an_on else left_updates(cfg_open_v, False)
+
+    def on_an_close(cfg_open_v):
+        """Fechar no painel de Analytics = desmarcar a caixa do menu."""
+        return (False, *left_updates(cfg_open_v, False))
+
+    def on_after_sim_start(state, an_on):
+        """Simulacao iniciada: fecha a Configuracao (o chat ja esta a direita); falhou: o painel fica (o erro esta nele)."""
+        if sim_bridge.REGISTRY.active((state or {}).get("sid")):
+            return left_updates(False, an_on)
+        return (gr.update(),) * 5
 
     def plots_for_lang(c):
         st = c.state
@@ -1143,25 +1215,39 @@ def build_app(client: ClairClient | None = None, modes_help_path: str | None = N
             return plots_html(c.lang, recs, None)
         return plots_html(c.lang, recs, pl["items"], st.get("n_total"), stale=pl.get("key") != plots_mpl.records_key(recs))
 
-    with gr.Blocks(title=t("app.title", "pt")) as demo:
+    with gr.Blocks(title=t("app.title", "pt"), fill_width=True) as demo:
         with gr.Row(elem_id="cl-head"):
+            # a marca e o botao do menu (abre/fecha so no navegador; ver ui_style.JS)
             tr(gr.HTML(brand_html("pt"), elem_id="cl-brand"), lambda c: brand_html(c.lang))
             lang_dd = gr.Dropdown(choices=[(i18n.LANG_LABELS[x], x) for x in i18n.LANGS], value=i18n.DEFAULT,
                                   label=t("lang.label", "pt"), show_label=False, container=False, filterable=False,
                                   elem_id="cl-lang", scale=0, min_width=104)
             tr(lang_dd, lambda c: gr.update(label=t("lang.label", c.lang), value=c.lang))
+        # menu da Clair (popover abaixo da marca): Configuracao abre o painel; Analytics liga/desliga os cartoes
+        with gr.Column(elem_id="cl-menu", elem_classes="cl-menu", min_width=0):
+            menu_cfg = btn_lbl(gr.Button(t("tab.config", "pt"), elem_id="cl-menu-cfg", size="sm"), "tab.config")
+            menu_an = tr(gr.Checkbox(label=t("tab.analytics", "pt"), value=False, elem_id="cl-menu-an", container=False),
+                         lambda c: gr.update(label=t("tab.analytics", c.lang)))
         if not client.has_token:
             tr(gr.HTML(f'<div role="alert">{i18n.rich(t("banner.no_token", "pt"))}</div>', elem_classes="cl-banner"),
                lambda c: f'<div role="alert">{i18n.rich(t("banner.no_token", c.lang))}</div>')
-        # ao descartar a sessao do navegador, a simulacao dela e encerrada (o collabsim tambem para sessoes ociosas)
+        # ao descartar a sessao do navegador, a simulacao dela e encerrada (o educhatsim tambem para sessoes ociosas)
         session = gr.State(new_session(), delete_callback=lambda st: sim_bridge.REGISTRY.close((st or {}).get("sid")))
         dyn = gr.HTML(ui_style.dyn_style(ui_style.DEFAULT_PERSON_AVATARS, ui_style.DEFAULT_CLAIR_AVATAR), elem_id="cl-dyn", padding=False)
 
-        with gr.Tabs(selected="cfg", elem_id="cl-main") as main_tabs:
+        cfg_open = gr.State(False)  # painel de Configuracao aberto na coluna esquerda?
+        with gr.Row(elem_id="cl-body", equal_height=False):
+          # ============ coluna esquerda: vazia | Configuracao | Analytics (no celular: gaveta sobre o chat)
+          with gr.Column(elem_id="cl-left", elem_classes=left_classes("empty"), min_width=0) as left_col:
+            left_empty = tr(gr.HTML(left_empty_html("pt"), padding=False, elem_id="cl-leftempty"),
+                            lambda c: left_empty_html(c.lang))
             # ------------------------------------------------ Configuracao
-            with tab_lbl(gr.Tab(t("tab.config", "pt"), id="cfg"), "tab.config"):
-                with gr.Column(elem_classes="cl-col cl-colwide"):
-                    tr(gr.HTML(intro_html("pt"), elem_id="cl-cfgintro"), lambda c: intro_html(c.lang))
+            with gr.Column(elem_id="cl-cfgpanel", elem_classes="cl-panel", visible=False, min_width=0) as cfg_panel:
+                with gr.Column(elem_classes="cl-col"):
+                    with gr.Row(elem_classes="cl-panelhead"):
+                        tr(gr.HTML(intro_html("pt"), elem_id="cl-cfgintro"), lambda c: intro_html(c.lang))
+                        cfg_close = btn_lbl(gr.Button(t("panel.close", "pt"), size="sm", scale=0, min_width=0,
+                                                      elem_classes="cl-closebtn", elem_id="cl-cfg-close"), "panel.close")
                     cfg_notice = tr(gr.HTML("", elem_id="cl-notice", padding=False), lambda c: notice_html(c.state))
                     with gr.Tabs(elem_id="cl-sub"):
                         # ---- Demo
@@ -1267,7 +1353,7 @@ def build_app(client: ClairClient | None = None, modes_help_path: str | None = N
                                                                         elem_classes="cl-switch"), "tech")
                                             helper("tech")
 
-                        # ---- Simulacao (alunos simulados pelo collabsim conversam com a Clair real)
+                        # ---- Simulacao (alunos simulados pelo educhatsim conversam com a Clair real)
                         with tab_lbl(gr.Tab(t("sub.sim", "pt"), id="sim"), "sub.sim"):
                             with gr.Column(elem_classes="cl-card", elem_id="cl-simcard"):
                                 card_title("sim.card")
@@ -1293,7 +1379,7 @@ def build_app(client: ClairClient | None = None, modes_help_path: str | None = N
                                     sim_pace = sim_lbl(gr.Radio, "sim.pace", lambda c: {"choices": sim_opt_choices("pace", sim_bridge.PACES, c.lang)},
                                                        choices=sim_opt_choices("pace", sim_bridge.PACES, "pt"), value="pilot", elem_id="cl-sim-pace")
                                     sim_speed = sim_lbl(gr.Slider, "sim.speed", minimum=sim_bridge.SPEED_MIN, maximum=sim_bridge.SPEED_MAX,
-                                                        value=sim_bridge.DEFAULT_SPEED, step=0.5, elem_id="cl-sim-speed")
+                                                        value=sim_bridge.DEFAULT_SPEED, step=sim_bridge.SPEED_STEP, elem_id="cl-sim-speed")
                                 with gr.Row(equal_height=False):
                                     # Textbox (nao Number): vazio = semente sorteada; gr.Number mostraria e enviaria 0
                                     sim_seed = sim_lbl(gr.Textbox, "sim.seed", value="", max_length=12, lines=1, max_lines=1,
@@ -1331,8 +1417,36 @@ def build_app(client: ClairClient | None = None, modes_help_path: str | None = N
                                 u_rm = btn_lbl(gr.Button(t("bl.rm_user", "pt")), "bl.rm_user")
                             bl_status = tr(gr.HTML("", padding=False), lambda c: "")  # mensagem transitoria: some ao trocar de idioma
 
-            # ------------------------------------------------ Chat
-            with tab_lbl(gr.Tab(t("tab.chat", "pt"), id="chat"), "tab.chat") as chat_tab:
+            # ------------------------------------------------ Analytics (cartoes empilhados)
+            with gr.Column(elem_id="cl-anpanel", elem_classes="cl-panel", visible=False, min_width=0) as an_panel:
+                with gr.Column(elem_classes="cl-col"):
+                    with gr.Row(elem_classes="cl-panelhead"):
+                        tr(gr.HTML(panel_head_html("an.page_title", "an.lede", "pt"), elem_id="cl-anintro"),
+                           lambda c: panel_head_html("an.page_title", "an.lede", c.lang))
+                        an_close = btn_lbl(gr.Button(t("panel.close", "pt"), size="sm", scale=0, min_width=0,
+                                                     elem_classes="cl-closebtn", elem_id="cl-an-close"), "panel.close")
+                    with gr.Column(elem_classes="cl-card cl-ancard", elem_id="cl-an-plots"):
+                        plots_btn = btn_lbl(gr.Button(t("plots.refresh", "pt"), elem_id="cl-plots-refresh"), "plots.refresh")
+                        plots_out = tr(gr.HTML(plots_html("pt"), padding=False), plots_for_lang)
+                    with gr.Column(elem_classes="cl-card cl-ancard", elem_id="cl-an-live"):
+                        card_h2("sub.live")
+                        tr(gr.Markdown(t("live.intro", "pt")), lambda c: t("live.intro", c.lang))
+                        live_df = tr(gr.Dataframe(headers=LIVE_HEADERS, value=[], interactive=False, wrap=False),
+                                     lambda c: gr.update(headers=live_headers(c.lang), value=live_rows(c.state["records"])))
+                        live_json = tab_lbl(gr.JSON(label=t("live.json", "pt")), "live.json")
+                    with gr.Column(elem_classes="cl-card cl-ancard", elem_id="cl-an-server"):
+                        card_h2("sub.server")
+                        an_ls = tab_lbl(gr.Textbox(label=t("an.ls", "pt"), value=DEFAULT_LS, max_length=50), "an.ls")
+                        an_btn = btn_lbl(gr.Button(t("an.btn", "pt")), "an.btn")
+                        an_status = tr(gr.HTML("", padding=False), lambda c: "")
+                        an_df = gr.Dataframe(visible=False, interactive=False)
+                        an_page = tr(gr.HTML(an_empty_html("pt"), padding=False, elem_id="cl-an-page"),
+                                     lambda c: an_empty_html(c.lang))
+                        an_json = tr(gr.JSON(label=t("an.json", "pt"), open=False, visible=False),
+                                     lambda c: gr.update(label=t("an.json", c.lang), visible=False))
+
+          # ============ coluna direita: o chat (sempre visivel)
+          with gr.Column(elem_id="cl-right", min_width=0):
                 with gr.Column(elem_id="cl-chat"):
                     with gr.Row(elem_id="cl-chat-head"):
                         chat_status = tr(gr.HTML(chat_status_html(DEFAULT_LS, DEFAULT_GROUP, True, DEFAULT_PULL_SECONDS, None),
@@ -1363,29 +1477,6 @@ def build_app(client: ClairClient | None = None, modes_help_path: str | None = N
                         tr(msg, lambda c: gr.update(placeholder=t("chat.placeholder", c.lang, name=person_of(c.who, c.names, c.lang)[1])))
                 timer = gr.Timer(value=DEFAULT_PULL_SECONDS, active=True)
                 sim_timer = gr.Timer(value=sim_bridge.TICK_SECONDS, active=False)
-
-            # ------------------------------------------------ Analytics
-            with tab_lbl(gr.Tab(t("tab.analytics", "pt"), id="analytics"), "tab.analytics") as an_tab:
-                with gr.Column(elem_classes="cl-col cl-colwide"):
-                    sub_sel = gr.State("plots")  # sub-aba visivel de Analytics (para nao renderizar graficos ao abrir outra)
-                    with gr.Tabs(elem_id="cl-subanalytics"):
-                        with tab_lbl(gr.Tab(t("sub.plots", "pt"), elem_id="cl-tab-plots", id="plots"), "sub.plots") as plots_tab:
-                            plots_btn = btn_lbl(gr.Button(t("plots.refresh", "pt"), elem_id="cl-plots-refresh"), "plots.refresh")
-                            plots_out = tr(gr.HTML(plots_html("pt"), padding=False), plots_for_lang)
-                        with tab_lbl(gr.Tab(t("sub.live", "pt")), "sub.live") as live_tab:
-                            tr(gr.Markdown(t("live.intro", "pt")), lambda c: t("live.intro", c.lang))
-                            live_df = tr(gr.Dataframe(headers=LIVE_HEADERS, value=[], interactive=False, wrap=False),
-                                         lambda c: gr.update(headers=live_headers(c.lang), value=live_rows(c.state["records"])))
-                            live_json = tab_lbl(gr.JSON(label=t("live.json", "pt")), "live.json")
-                        with tab_lbl(gr.Tab(t("sub.server", "pt")), "sub.server") as server_tab:
-                            an_ls = tab_lbl(gr.Textbox(label=t("an.ls", "pt"), value=DEFAULT_LS, max_length=50), "an.ls")
-                            an_btn = btn_lbl(gr.Button(t("an.btn", "pt")), "an.btn")
-                            an_status = tr(gr.HTML("", padding=False), lambda c: "")
-                            an_df = gr.Dataframe(visible=False, interactive=False)
-                            an_page = tr(gr.HTML(an_empty_html("pt"), padding=False, elem_id="cl-an-page"),
-                                         lambda c: an_empty_html(c.lang))
-                            an_json = tr(gr.JSON(label=t("an.json", "pt"), open=False, visible=False),
-                                         lambda c: gr.update(label=t("an.json", c.lang), visible=False))
 
         # ================================ eventos
         st_in = [cfg_ls, grp_in, pull_on, pull_secs, session]
@@ -1428,7 +1519,14 @@ def build_app(client: ClairClient | None = None, modes_help_path: str | None = N
         gc_out = [chat_html, session, err_box, live_df, live_json, chat_status]
         grp_in.blur(on_group_commit, gc_in, gc_out, show_progress="hidden")
         grp_in.submit(on_group_commit, gc_in, gc_out, show_progress="hidden")
-        goto_cfg.click(lambda: gr.Tabs(selected="cfg"), None, main_tabs)
+        # coluna esquerda: menu da Clair (Configuracao / Analytics) e botoes Fechar
+        left_outs = [cfg_open, left_col, cfg_panel, an_panel, left_empty]
+        menu_cfg.click(on_open_cfg, [menu_an], left_outs, queue=False, show_progress="hidden")
+        goto_cfg.click(on_open_cfg, [menu_an], left_outs, queue=False, show_progress="hidden")
+        menu_an.input(on_an_toggle, [menu_an, cfg_open], left_outs, queue=False, show_progress="hidden") \
+            .then(on_plots_if_shown, [cfg_open, menu_an, session], [plots_out], concurrency_id="plots",
+                  concurrency_limit=2, show_progress="minimal")
+        an_close.click(on_an_close, [cfg_open], [menu_an] + left_outs, queue=False, show_progress="hidden")
         show_tech.change(on_rerender, [session, show_tech], chat_html, show_progress="hidden")
         pull_on.change(on_pull_toggle, [pull_on, pull_secs], [pull_secs, timer])
         pull_secs.change(on_timer_cfg, [pull_on, pull_secs], timer)
@@ -1473,19 +1571,24 @@ def build_app(client: ClairClient | None = None, modes_help_path: str | None = N
         cfg_save.click(on_busy_save, [session], cfg_status, queue=False, show_progress="hidden") \
             .then(on_cfg_save, left + [session], [cfg_status, session]) \
             .then(on_status, st_in, chat_status, show_progress="hidden")
-        chat_tab.select(on_verify_chat, left + [session], [cfg_status, session], show_progress="hidden") \
-            .then(on_status, st_in, chat_status, show_progress="hidden")
-        # "Testar": so troca para a aba Chat (nao salva nada, nao bloqueia); o chat mostra Pronta / Alteracoes nao salvas
-        cfg_test.click(lambda: gr.Tabs(selected="chat"), None, main_tabs) \
-            .then(on_verify_chat, left + [session], [cfg_status, session], show_progress="hidden") \
-            .then(on_status, st_in, chat_status, show_progress="hidden")
+        # Fechar a Configuracao e "Testar" (que so fecha o painel: nao salva nada, nao bloqueia): o chat mostra
+        # Pronta / Alteracoes nao salvas (antes isso acontecia ao entrar na aba Chat)
+        for btn in (cfg_close, cfg_test):
+            btn.click(on_close_cfg, [menu_an], left_outs, queue=False, show_progress="hidden") \
+                .then(on_verify_chat, left + [session], [cfg_status, session], show_progress="hidden") \
+                .then(on_status, st_in, chat_status, show_progress="hidden") \
+                .then(on_plots_if_shown, [cfg_open, menu_an, session], [plots_out], concurrency_id="plots",
+                      concurrency_limit=2, show_progress="minimal")
 
         # Simulacao
         sim_start_in = [cfg_ls, grp_in, sim_n, sim_task, sim_lang, sim_conflict, sim_pace, sim_speed, sim_seed, sim_backend,
                         avatar, session, show_tech, pull_on, pull_secs]
         sim_start_out = [grp_in, chat_html, session, err_box, sim_status, sim_status_chat, sim_timer, whorow, msg, sim_bar,
-                         main_tabs, live_df, live_json, chat_status]
-        sim_start.click(on_sim_start, sim_start_in, sim_start_out, concurrency_id="chat", concurrency_limit=CONCURRENCY)
+                         live_df, live_json, chat_status]
+        sim_start.click(on_sim_start, sim_start_in, sim_start_out, concurrency_id="chat", concurrency_limit=CONCURRENCY) \
+            .then(on_after_sim_start, [session, menu_an], left_outs, show_progress="hidden") \
+            .then(on_plots_if_shown, [cfg_open, menu_an, session], [plots_out], concurrency_id="plots",
+                  concurrency_limit=2, show_progress="minimal")
         sim_timer.tick(on_sim_tick, [cfg_ls, grp_in, session, show_tech, pull_on, pull_secs],
                        [chat_html, session, err_box, sim_status, sim_status_chat, sim_timer, whorow, msg, sim_bar,
                         live_df, live_json, chat_status], concurrency_id="chat", concurrency_limit=CONCURRENCY,
@@ -1505,13 +1608,7 @@ def build_app(client: ClairClient | None = None, modes_help_path: str | None = N
         u_add.click(lambda a, b, c, s: bl_do("u_add", a, b, c, s), [bl_ls, bl_grp, bl_user, session], bl_outs)
         u_rm.click(lambda a, b, c, s: bl_do("u_rm", a, b, c, s), [bl_ls, bl_grp, bl_user, session], bl_outs)
 
-        for ev in (plots_btn.click, plots_tab.select):
-            ev(on_plots, [session], [plots_out], concurrency_id="plots", concurrency_limit=2, show_progress="minimal")
-        live_tab.select(lambda: "live", None, sub_sel, show_progress="hidden", queue=False)
-        server_tab.select(lambda: "server", None, sub_sel, show_progress="hidden", queue=False)
-        plots_tab.select(lambda: "plots", None, sub_sel, show_progress="hidden", queue=False)
-        an_tab.select(on_plots_sub, [sub_sel, session], [plots_out], concurrency_id="plots", concurrency_limit=2,
-                      show_progress="minimal")
+        plots_btn.click(on_plots, [session], [plots_out], concurrency_id="plots", concurrency_limit=2, show_progress="minimal")
         an_btn.click(on_analytics, [an_ls, session], [an_status, an_json, an_df, an_page])
 
     demo.queue(default_concurrency_limit=CONCURRENCY, max_size=64)
