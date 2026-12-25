@@ -36,7 +36,7 @@ Configuração > Demo: informe o learning space (ex. `teste01`), deixe "Clair at
 
 ## Simulação (alunos simulados com educhatsim)
 
-A sub-aba **Configuração > Simulação** cria um grupo de alunos simulados pelo pacote [educhatsim](https://github.com/adaj/educhatsim) (v0.5.3, instalado pelo `requirements.txt` a partir do tarball da tag, sem precisar de git na imagem). Os alunos conversam no **learning space** e no **grupo** da sub-aba Demo (grupo vazio = um id novo `g-xxxx`):
+A sub-aba **Configuração > Simulação** cria um grupo de alunos simulados pelo pacote [educhatsim](https://github.com/adaj/educhatsim) (v0.7.0, instalado pelo `requirements.txt` a partir do tarball da tag, sem precisar de git na imagem). Os alunos conversam no **learning space** e no **grupo** da sub-aba Demo (grupo vazio = um id novo `g-xxxx`):
 
 - cada mensagem de um aluno simulado vai ao Clair pela API real (`POST /message`, `username` = nome do aluno), exatamente como a de um aluno real;
 - as intervenções da Clair (da resposta do `/message` e do `/pull`, no intervalo da consulta proativa da sub-aba Demo) aparecem no chat e são repassadas aos alunos, que reagem a elas; a mesma intervenção não se repete (mesma janela de 2 min do chat manual);
